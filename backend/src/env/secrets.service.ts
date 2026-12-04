@@ -18,6 +18,8 @@ export class SecretsService {
   private readonly algorithm = 'aes-256-gcm';
   // 12 bytes (96 bits) e o tamanho padrao recomendado pelo NIST para o IV no modo GCM
   private readonly ivLengthBytes = 12;
+  // 16 bytes (128 bits) e o tamanho completo esperado da tag de autenticidade GCM
+  private readonly authTagLengthBytes = 16;
   private readonly masterKey: Buffer;
 
   constructor(private readonly configService: ConfigService) {
@@ -37,7 +39,9 @@ export class SecretsService {
   encrypt(plainText: string): EncryptedPayload {
     // Gera um IV aleatorio novo a cada operacao para que dois valores iguais gerem cifras diferentes
     const iv = randomBytes(this.ivLengthBytes);
-    const cipher = createCipheriv(this.algorithm, this.masterKey, iv);
+    const cipher = createCipheriv(this.algorithm, this.masterKey, iv, {
+      authTagLength: this.authTagLengthBytes,
+    });
 
     const encrypted = Buffer.concat([
       cipher.update(plainText, 'utf8'),
@@ -60,7 +64,13 @@ export class SecretsService {
     const authTag = Buffer.from(payload.authTag, 'hex');
     const encryptedBuffer = Buffer.from(payload.encryptedValue, 'hex');
 
-    const decipher = createDecipheriv(this.algorithm, this.masterKey, iv);
+    if (authTag.length !== this.authTagLengthBytes) {
+      throw new InternalServerErrorException('Tag de autenticação AES-GCM inválida.');
+    }
+
+    const decipher = createDecipheriv(this.algorithm, this.masterKey, iv, {
+      authTagLength: this.authTagLengthBytes,
+    });
     decipher.setAuthTag(authTag);
 
     const decrypted = Buffer.concat([
