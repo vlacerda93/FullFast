@@ -37,15 +37,18 @@ enum DeploymentStatus {
 // TABELA 1: users — Membros autorizados da equipe Terabits
 // ============================================================================
 model User {
-  id           String       @id @default(uuid()) // Identificador unico (UUID)
-  name         String                             // Nome exibido no painel e no historico de deploys
-  email        String       @unique               // E-mail unico usado no login
-  passwordHash String       @map("password_hash") // Senha protegida com hash BCrypt (nunca texto puro)
-  role         UserRole     @default(DEV)         // Perfil de acesso (padrao DEV; gancho para RBAC)
-  createdAt    DateTime     @default(now()) @map("created_at")
+  id             String       @id @default(uuid()) // Identificador unico (UUID)
+  name           String                             // Nome exibido no painel e no historico de deploys
+  email          String       @unique               // E-mail unico usado no login
+  passwordHash   String?      @map("password_hash") // Senha com hash BCrypt (opcional quando autenticacao vem do GitHub OAuth)
+  githubId       String?      @unique @map("github_id") // ID unico da conta no GitHub (OAuth 2.0)
+  githubUsername String?      @map("github_username")   // Usuario (@login) no GitHub
+  avatarUrl      String?      @map("avatar_url")        // Foto de perfil do GitHub exibida no painel
+  role           UserRole     @default(DEV)         // Perfil de acesso (padrao DEV; gancho para RBAC)
+  createdAt      DateTime     @default(now()) @map("created_at")
 
   // Relacionamento 1:N — um usuario pode disparar varios deploys
-  deployments  Deployment[]
+  deployments    Deployment[]
 
   @@map("users") // Nome real da tabela no PostgreSQL (snake_case)
 }

@@ -1,0 +1,212 @@
+name: FullFast CI & DevSecOps
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'poc/**'
+      - 'feat/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - main
+      - develop
+      - 'poc/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ==========================================================================
+  # JOB 1: Frontend — Lint rapido (Oxlint) + Build de producao (Vite)
+  # ==========================================================================
+  frontend-lint-and-build:
+    name: Frontend (Oxlint + Vite Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependências do Frontend
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Análise estática com Oxlint
+        run: npm run lint
+
+      - name: Build de produção do Frontend (Vite)
+        env:
+          VITE_API_URL: http://localhost:3001
+          VITE_USE_MOCK: 'false'
+        run: npm run build
+
+  # ==========================================================================
+  # JOB 2: Backend — Prisma + NestJS Build + Postgres Real + 12 Testes E2E
+  # ==========================================================================
+  backend-integration-e2e:
+    name: Backend (Build + Postgres + Smoke E2E)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fullfast
+          POSTGRES_PASSWORD: fullfast_ci_password
+          POSTGRES_DB: fullfast_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U fullfast -d fullfast_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PORT: '3001'
+      CORS_ORIGIN: 'http://localhost:5173'
+      FRONTEND_URL: 'http://localhost:5173'
+      DATABASE_URL: 'postgresql://fullfast:fullfast_ci_password@localhost:5432/fullfast_test?schema=public'
+      JWT_SECRET: 'ci-test-jwt-secret-fullfast-terabits-2026-ok'
+      JWT_EXPIRES_IN: '1h'
+      ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      PORT_RANGE_START: '4000'
+      PORT_RANGE_END: '4020'
+      GITHUB_CLIENT_ID: 'ci_mock_github_client_id'
+      GITHUB_CLIENT_SECRET: 'ci_mock_github_client_secret'
+      GITHUB_CALLBACK_URL: 'http://localhost:3001/auth/github/callback'
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar dependências do Backend
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Validar schema Prisma e gerar Prisma Client
+        run: |
+          npx prisma validate
+          npx prisma generate
+
+      - name: Aplicar migrations SQL no PostgreSQL de teste
+        run: npx prisma migrate deploy
+
+      - name: Compilar Backend TypeScript (NestJS)
+        run: npm run build
+
+      - name: Subir API e executar suíte de integração (T01 a T12)
+        run: |
+          node dist/main > /tmp/fullfast-api.log 2>&1 &
+          API_PID=$!
+
+          echo "Aguardando FullFast API responder em /health..."
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3001/health > /dev/null; then
+              echo "API online!"
+              break
+            fi
+            sleep 1
+          done
+
+          if ! curl -sf http://localhost:3001/health > /dev/null; then
+            echo "Erro: API nao subiu a tempo. Logs:"
+            cat /tmp/fullfast-api.log
+            kill $API_PID || true
+            exit 1
+          fi
+
+          npm run test:integration
+          TEST_EXIT=$?
+
+          kill $API_PID || true
+          exit $TEST_EXIT
+
+      - name: Salvar relatório de testes como Artefato
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-report
+          path: backend/test/last-report.json
+          if-no-files-found: ignore
+
+  # ==========================================================================
+  # JOB 3: DevSecOps — SAST (Semgrep, equivalente ao Bandit para TS/React)
+  # ==========================================================================
+  security-sast-semgrep:
+    name: DevSecOps SAST (Semgrep TS/React)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Executar análise estática de segurança (SAST)
+        run: |
+          semgrep scan \
+            --config p/typescript \
+            --config p/react \
+            --config p/owasp-top-ten \
+            --severity ERROR \
+            --error \
+            --metrics=off \
+            backend/src frontend/src
+
+  # ==========================================================================
+  # JOB 4: DevSecOps — Trivy (Segredos, Vulnerabilidades e Dockerfile)
+  # ==========================================================================
+  security-trivy-scan:
+    name: DevSecOps Scan (Trivy Vulns + Docker + Secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Escanear dependências, Dockerfiles e segredos com Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln,misconfig,secret'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+          format: 'table'
+
+  # ==========================================================================
+  # JOB 5: Validação real do Build Docker (Backend multi-stage)
+  # ==========================================================================
+  docker-backend-build:
+    name: Docker Build (Backend Multi-Stage)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Validar construção da imagem Docker do Backend
+        run: docker build -t fullfast-backend:ci ./backend

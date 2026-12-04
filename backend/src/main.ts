@@ -10,9 +10,16 @@ async function bootstrap() {
   // Cria a instancia principal da aplicacao carregando o modulo raiz (AppModule)
   const app = await NestFactory.create(AppModule);
 
-  // Libera requisicoes vindas do Frontend (Next.js) rodando em outra porta/dominio (CORS)
+  // Libera requisicoes vindas do Frontend (Vite/React ou Next.js) rodando em outra porta/dominio (CORS)
+  const allowedOrigins = (
+    process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:3000'
+  )
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
   app.enableCors({
-    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    origin: allowedOrigins,
     credentials: true,
   });
 

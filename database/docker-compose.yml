@@ -1,0 +1,27 @@
+# ============================================================================
+# Banco de Dados PostgreSQL — FullFast (Modo Enxuto para Testes Locais)
+# Sobe apenas o container do PostgreSQL com limite de memoria para economizar RAM.
+# ============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fullfast-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fullfast}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fullfast}
+      POSTGRES_DB: ${POSTGRES_DB:-fullfast}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - fullfast_pgdata:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fullfast} -d ${POSTGRES_DB:-fullfast}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  fullfast_pgdata:

@@ -10,7 +10,8 @@
     "start:prod": "node dist/main",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:deploy": "prisma migrate deploy"
+    "prisma:deploy": "prisma migrate deploy",
+    "test:integration": "node test/integration-smoke.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.0",
