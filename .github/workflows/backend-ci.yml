@@ -1,0 +1,70 @@
+name: FullFast - Backend CI
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - backend-develop
+      - 'feat/devops-backend-ci'
+    paths:
+      - 'back-end/api/**'
+      - '.github/workflows/backend-ci.yml'
+
+  pull_request:
+    branches:
+      - main
+      - develop
+      - backend-develop
+    paths:
+      - 'back-end/api/**'
+      - '.github/workflows/backend-ci.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and Test Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: back-end/api
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: back-end/api/pom.xml
+
+      - name: Grant Maven Wrapper permission
+        run: chmod +x mvnw
+
+      - name: Build and run tests
+        run: ./mvnw -B -ntp clean verify
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: back-end/api/target/surefire-reports/
+          retention-days: 7
+
+      - name: Upload backend JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: fullfast-backend-jar
+          path: back-end/api/target/*.jar
+          if-no-files-found: error
+          retention-days: 7
