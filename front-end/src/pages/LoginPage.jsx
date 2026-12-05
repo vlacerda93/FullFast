@@ -1,14 +1,11 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowUpRight, Lock, Mail, Server, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Server, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { loginWithGithub } = useAuth();
   const navigate = useNavigate();
-
-  const [email, setEmail] = useState('carlos@terabitssoftware.com.br');
-  const [password, setPassword] = useState('123456');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -17,7 +14,7 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
-      await login(email, password);
+      await loginWithGithub();
       navigate('/');
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Credenciais inválidas.');
@@ -89,7 +86,7 @@ export default function LoginPage() {
             <div className="mb-6">
               <h2 className="text-xl font-bold text-gray-900">Entrar na Plataforma</h2>
               <p className="mt-1 text-sm text-gray-500">
-                Acesso restrito aos desenvolvedores autorizados da Terabits.
+                Entre com sua conta GitHub para acessar a demonstração.
               </p>
             </div>
 
@@ -100,49 +97,21 @@ export default function LoginPage() {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                  E-mail corporativo
-                </label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-gray-400" />
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="voce@terabitssoftware.com.br"
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/50 py-2.5 pr-4 pl-10 text-sm text-gray-900 transition outline-none focus:border-blue-600 focus:bg-white"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                  Senha
-                </label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-gray-400" />
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/50 py-2.5 pr-4 pl-10 text-sm text-gray-900 transition outline-none focus:border-blue-600 focus:bg-white"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-gray-900 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-60"
-              >
-                {loading ? 'Autenticando...' : 'Entrar no Painel'}
-                <ArrowUpRight className="h-4 w-4" />
-              </button>
-            </form>
+  <button
+    type="submit"
+    disabled={loading}
+    className="flex w-full items-center justify-center gap-3 rounded-full bg-gray-900 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-60"
+  >
+    {loading ? 'Autenticando...' : 'Entrar com GitHub'}
+    <ArrowUpRight className="h-4 w-4" />
+  </button>
+  <p className="text-center text-xs text-gray-500">
+    Autenticação via GitHub OAuth
+  </p>
+  <p className="text-center text-xs text-gray-500">
+    Ambiente de demonstração - dados simulados
+  </p>
+</form>
           </div>
         </div>
       </main>
