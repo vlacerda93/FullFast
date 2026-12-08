@@ -36,3 +36,6 @@ target/
 Thumbs.db
 .idea/
 .vscode/
+
+# Relatorio gerado localmente pela suite de testes de integracao
+backend/test/last-report.json

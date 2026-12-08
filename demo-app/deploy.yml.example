@@ -1,0 +1,52 @@
+name: FullFast Deploy Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_id:
+        description: 'Tag imutavel gerada pela plataforma FullFast (ex.: deploy-a1b2c3d4)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test-build-push:
+    name: Testes, Build Docker e Push GHCR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Executar testes automatizados
+        run: npm test
+
+      - name: Login no GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Montar nome da imagem em minúsculas (padrão OCI)
+        id: meta
+        run: |
+          IMAGE_NAME="ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          echo "image=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${IMAGE_NAME}:${{ inputs.deploy_id }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build e Push da imagem versionada para o GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:latest

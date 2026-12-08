@@ -1,0 +1,10 @@
+{
+  "name": "fullfast-demo-app",
+  "version": "1.0.0",
+  "description": "Aplicacao de demonstracao para testar deploy automatizado, .env criptografado, logs SSH e rollback na plataforma FullFast (Terabits).",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test.mjs"
+  }
+}
