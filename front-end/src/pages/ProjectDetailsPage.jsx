@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -19,6 +19,9 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import StatusBadge from '../components/StatusBadge';
+import ConfirmModal from '../components/ConfirmModal';
+import { DetailsSkeleton } from '../components/LoadingSkeleton';
+import { useToast } from '../contexts/useToast';
 import { applicationService } from '../services/api';
 
 const IN_PROGRESS = ['Em fila', 'Buildando', 'Publicando'];
@@ -34,6 +37,7 @@ const DEPLOY_STEPS = [
 export default function ProjectDetailsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [app, setApp] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
@@ -51,37 +55,70 @@ export default function ProjectDetailsPage() {
   const [editBranch, setEditBranch] = useState('');
   const [editPort, setEditPort] = useState('');
 
-  const loadApp = async () => {
+  const [modal, setModal] = useState({
+    open: false,
+    title: '',
+    message: '',
+    variant: 'danger',
+    onConfirm: null,
+  });
+
+  const loadApp = useCallback(async () => {
     const data = await applicationService.getById(id);
     setApp(data);
     setEditBranch(data.branch);
     setEditPort(String(data.internalPort));
     setLoading(false);
-  };
-
-  useEffect(() => {
-    loadApp();
   }, [id]);
 
   useEffect(() => {
-    if (!app || !IN_PROGRESS.includes(app.status)) return;
-    const timer = setInterval(loadApp, 2500);
-    return () => clearInterval(timer);
-  }, [app]);
+    let cancelled = false;
+    (async () => {
+      const data = await applicationService.getById(id);
+      if (cancelled) return;
+      setApp(data);
+      setEditBranch(data.branch);
+      setEditPort(String(data.internalPort));
+      setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
-  const fetchLogs = async (linesCount = logLines) => {
-    const output = await applicationService.getLogs(id, linesCount);
-    setLogs(output);
-  };
+  const appStatus = app?.status;
 
   useEffect(() => {
-    if (activeTab === 'logs') fetchLogs();
-  }, [activeTab]);
+    if (!appStatus || !IN_PROGRESS.includes(appStatus)) return;
+    const timer = setInterval(loadApp, 2500);
+    return () => clearInterval(timer);
+  }, [appStatus, loadApp]);
+
+  const fetchLogs = useCallback(
+    async (linesCount = logLines) => {
+      const output = await applicationService.getLogs(id, linesCount);
+      setLogs(output);
+    },
+    [id, logLines]
+  );
+
+  useEffect(() => {
+    if (activeTab !== 'logs') return;
+    let cancelled = false;
+    (async () => {
+      const output = await applicationService.getLogs(id, logLines);
+      if (!cancelled) setLogs(output);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, id, logLines]);
 
   const handleDeploy = async () => {
     await applicationService.triggerDeploy(id);
     await loadApp();
     setActiveTab('overview');
+    toast.success('Deploy iniciado com sucesso!');
   };
 
   const handleAddEnv = async (e) => {
@@ -91,6 +128,7 @@ export default function ProjectDetailsPage() {
     setNewKey('');
     setNewVal('');
     await loadApp();
+    toast.success('Variável adicionada. Faça um novo deploy para aplicar.');
   };
 
   const handleSaveEnvEdit = async (envId) => {
@@ -99,24 +137,35 @@ export default function ProjectDetailsPage() {
     setEditingEnvId(null);
     setEditingEnvVal('');
     await loadApp();
+    toast.success('Variável atualizada.');
   };
 
   const handleDeleteEnv = async (envId) => {
     await applicationService.removeEnv(id, envId);
     await loadApp();
+    toast.info('Variável removida.');
   };
 
-  const handleRollback = async (deploy) => {
-    const ok = window.confirm(`Deseja restaurar o container para a imagem ${deploy.imageTag}?`);
-    if (!ok) return;
-    await applicationService.rollback(id, deploy.id);
-    await loadApp();
-    setActiveTab('overview');
+  const handleRollback = (deploy) => {
+    setModal({
+      open: true,
+      title: 'Restaurar versão',
+      message: `Deseja restaurar o container para a imagem ${deploy.imageTag}?`,
+      variant: 'default',
+      onConfirm: async () => {
+        await applicationService.rollback(id, deploy.id);
+        await loadApp();
+        setActiveTab('overview');
+        setModal((m) => ({ ...m, open: false }));
+        toast.success(`Rollback para ${deploy.imageTag} iniciado!`);
+      },
+    });
   };
 
   const handleCopyLogs = () => {
     navigator.clipboard.writeText(logs);
     setCopiedLogs(true);
+    toast.success('Logs copiados para a área de transferência.');
     setTimeout(() => setCopiedLogs(false), 2000);
   };
 
@@ -127,25 +176,29 @@ export default function ProjectDetailsPage() {
       internalPort: Number(editPort),
     });
     await loadApp();
-    alert('Configurações atualizadas.');
+    toast.success('Configurações atualizadas com sucesso.');
   };
 
-  const handleDeleteProject = async () => {
-    const ok = window.confirm(
-      `Tem certeza que deseja excluir "${app.name}"? O container e o arquivo .env na VPS serão removidos.`
-    );
-    if (!ok) return;
-    await applicationService.remove(id);
-    navigate('/');
+  const handleDeleteProject = () => {
+    setModal({
+      open: true,
+      title: 'Excluir projeto',
+      message: `Tem certeza que deseja excluir "${app.name}"? O container e o arquivo .env na VPS serão removidos.`,
+      variant: 'danger',
+      onConfirm: async () => {
+        await applicationService.remove(id);
+        setModal((m) => ({ ...m, open: false }));
+        toast.success('Projeto excluído com sucesso.');
+        navigate('/');
+      },
+    });
   };
 
   if (loading || !app) {
     return (
       <div className="min-h-screen bg-[#FAFAFA]">
         <Navbar />
-        <div className="mx-auto max-w-6xl px-4 pt-16 text-center text-sm text-gray-500">
-          Carregando detalhes do projeto...
-        </div>
+        <DetailsSkeleton />
       </div>
     );
   }
@@ -206,6 +259,7 @@ export default function ProjectDetailsPage() {
           </div>
 
           <button
+            type="button"
             onClick={handleDeploy}
             disabled={isRunning}
             className="inline-flex items-center justify-center gap-2 rounded-full bg-gray-900 px-6 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-45"
@@ -222,6 +276,7 @@ export default function ProjectDetailsPage() {
             return (
               <button
                 key={t.id}
+                type="button"
                 onClick={() => setActiveTab(t.id)}
                 className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-semibold whitespace-nowrap transition ${
                   active
@@ -342,7 +397,9 @@ export default function ProjectDetailsPage() {
                         className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-center"
                       >
                         <div className="flex items-center gap-4">
-                          <span className="font-mono text-xs font-bold text-gray-800">{env.key}</span>
+                          <span className="font-mono text-xs font-bold text-gray-800">
+                            {env.key}
+                          </span>
                           {editingEnvId === env.id ? (
                             <input
                               type="text"
@@ -362,12 +419,14 @@ export default function ProjectDetailsPage() {
                           {editingEnvId === env.id ? (
                             <>
                               <button
+                                type="button"
                                 onClick={() => handleSaveEnvEdit(env.id)}
                                 className="rounded-full bg-blue-600 px-3 py-1 text-xs font-semibold text-white"
                               >
                                 Confirmar
                               </button>
                               <button
+                                type="button"
                                 onClick={() => setEditingEnvId(null)}
                                 className="rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-600"
                               >
@@ -376,6 +435,7 @@ export default function ProjectDetailsPage() {
                             </>
                           ) : (
                             <button
+                              type="button"
                               onClick={() => {
                                 setEditingEnvId(env.id);
                                 setEditingEnvVal('');
@@ -386,6 +446,7 @@ export default function ProjectDetailsPage() {
                             </button>
                           )}
                           <button
+                            type="button"
                             onClick={() => handleDeleteEnv(env.id)}
                             className="rounded-full p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600"
                           >
@@ -447,6 +508,7 @@ export default function ProjectDetailsPage() {
                           <td className="px-6 py-4 text-right">
                             {!isActive && dep.status !== 'Erro' && (
                               <button
+                                type="button"
                                 onClick={() => handleRollback(dep)}
                                 className="inline-flex items-center gap-1.5 rounded-full border border-gray-300 bg-white px-3.5 py-1.5 font-semibold text-gray-800 transition hover:bg-gray-100"
                               >
@@ -471,11 +533,7 @@ export default function ProjectDetailsPage() {
                   <span className="text-xs font-semibold text-gray-700">Linhas:</span>
                   <select
                     value={logLines}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setLogLines(val);
-                      fetchLogs(val);
-                    }}
+                    onChange={(e) => setLogLines(Number(e.target.value))}
                     className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-semibold outline-none"
                   >
                     <option value={100}>Últimas 100</option>
@@ -486,6 +544,7 @@ export default function ProjectDetailsPage() {
 
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={() => fetchLogs(logLines)}
                     className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100"
                   >
@@ -493,10 +552,15 @@ export default function ProjectDetailsPage() {
                     Atualizar Logs
                   </button>
                   <button
+                    type="button"
                     onClick={handleCopyLogs}
                     className="inline-flex items-center gap-1.5 rounded-full bg-gray-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-gray-800"
                   >
-                    {copiedLogs ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedLogs ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
                     {copiedLogs ? 'Copiado!' : 'Copiar Logs'}
                   </button>
                 </div>
@@ -554,6 +618,7 @@ export default function ProjectDetailsPage() {
                   VPS simulada.
                 </p>
                 <button
+                  type="button"
                   onClick={handleDeleteProject}
                   className="mt-4 inline-flex items-center gap-2 rounded-full bg-red-600 px-5 py-2 text-xs font-semibold text-white hover:bg-red-700"
                 >
@@ -565,6 +630,15 @@ export default function ProjectDetailsPage() {
           )}
         </div>
       </main>
+
+      <ConfirmModal
+        open={modal.open}
+        title={modal.title}
+        message={modal.message}
+        variant={modal.variant}
+        onConfirm={modal.onConfirm}
+        onCancel={() => setModal((m) => ({ ...m, open: false }))}
+      />
     </div>
   );
 }
