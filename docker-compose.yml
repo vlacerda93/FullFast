@@ -1,0 +1,91 @@
+# ============================================================================
+# FullFast (PoC Node) — Ambiente Integrado Completo (Postgres + Backend + Frontend)
+# Configurado com limites de memoria enxutos e healthchecks em todos os servicos.
+# Uso:
+#   docker compose up -d --build
+#   docker compose down
+# ============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fullfast-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fullfast}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fullfast}
+      POSTGRES_DB: ${POSTGRES_DB:-fullfast}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - fullfast_pgdata:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fullfast} -d ${POSTGRES_DB:-fullfast}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - fullfast-stack
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: fullfast-backend:local
+    container_name: fullfast-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+    environment:
+      PORT: 3001
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fullfast}:${POSTGRES_PASSWORD:-fullfast}@postgres:5432/${POSTGRES_DB:-fullfast}?schema=public
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:3001:3001"
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - fullfast-stack
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+        VITE_USE_MOCK: ${VITE_USE_MOCK:-false}
+    image: fullfast-frontend:local
+    container_name: fullfast-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5173:8080"
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - fullfast-stack
+
+volumes:
+  fullfast_pgdata:
+
+networks:
+  fullfast-stack:
+    driver: bridge

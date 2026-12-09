@@ -58,8 +58,9 @@ graph LR
 - **Documentação & Saúde:** Swagger interativo em `/docs` e endpoint de sanidade em `GET /health`.
 - **Containerização Produção-Ready:** `backend/Dockerfile` **multi-stage** (`node:20-alpine` com OpenSSL para Prisma), rodando como **usuário não-root (`USER node`)**, com `backend/.dockerignore` e migrations automáticas no boot.
 
-### 2. Frontend Web (`frontend/`) — React + Vite
+### 2. Frontend Web (`frontend/`) — React + Vite + Nginx (Docker Non-Root)
 - Telas de Login (JWT + GitHub OAuth), Dashboard de aplicações, Cadastro de novo projeto e Detalhes da aplicação (variáveis `.env`, histórico de deploys, rollback em 1 clique e visualizador de logs).
+- **Containerização Produção-Ready:** `frontend/Dockerfile` **multi-stage** (`node:22-alpine` → `nginxinc/nginx-unprivileged:1.27-alpine` não-root na porta `8080`), com `nginx.conf` (gzip, headers de segurança, `/healthz` e fallback SPA para React Router).
 
 ### 3. Infraestrutura & App de Demonstração (`database/`, `infra/execution-server/`, `demo-app/`)
 - **Banco PostgreSQL (`database/docker-compose.yml`):** `postgres:16-alpine` com volume persistente, `healthcheck` (`pg_isready`) e limite enxuto de memória (`mem_limit: 256m`).
@@ -93,50 +94,35 @@ cp frontend/.env.example frontend/.env
 ```
 > Ajuste em `backend/.env` a `DATABASE_URL` (porta `5433` por padrão do `database/.env`), `JWT_SECRET` e `ENCRYPTION_KEY` (64 caracteres hexadecimais).
 
-### 3. Subir o PostgreSQL (leve — limite 256 MB)
+### 3. Subir a stack completa integrada (Postgres + Backend + Frontend) com 1 comando
 ```bash
-docker compose -f database/docker-compose.yml up -d
+docker compose up -d --build
 ```
 
-### 4. Construir e subir a imagem Docker do Backend
-```bash
-docker build -t fullfast-backend:local ./backend
-docker run -d \
-  --name fullfast-backend \
-  --network host \
-  --memory 384m \
-  --env-file ./backend/.env \
-  fullfast-backend:local
-```
-
-Valide a API no ar:
-- **Healthcheck:** `curl http://localhost:3001/health`
+Todos os serviços sobem com `healthcheck` e limites enxutos de memória (~90 MiB de RAM ao todo):
+- **Frontend Web:** `http://localhost:5173`
+- **Backend API (`/health`):** `http://localhost:3001/health`
 - **Swagger:** `http://localhost:3001/docs`
 
-### 5. Executar a suíte de testes integrados (12 testes E2E)
+### 4. Executar a suíte de testes integrados (12 testes E2E)
 ```bash
 cd backend && npm run test:integration
 ```
 
-### 6. Subir o Frontend e (opcional) o Execution Server
+### 5. (Opcional) Subir o Execution Server (VPS simulada com SSH/SFTP + Docker)
 ```bash
-# Frontend (http://localhost:5173)
-cd frontend && npm ci && npm run dev
-
-# Execution Server (VPS simulada com SSH/SFTP + Docker)
 cd infra/execution-server && docker compose up -d
 ```
 
-### 7. Encerrar o ambiente após os testes (liberar RAM)
+### 6. Encerrar o ambiente após os testes (liberar RAM)
 ```bash
-docker rm -f fullfast-backend
-docker compose -f database/docker-compose.yml down
+docker compose down
 ```
 
 ---
 
 ## 🗺️ Etapas Finais e Visão Pós-MVP
 
-O motor principal, a segurança de segredos, os testes integrados e a containerização já estão operacionais. Como polimento final e evolução futura (Pós-MVP), estão mapeados:
-- **Curto prazo (fechamento):** arquivo `docker-compose.yml` unificado na raiz e importação direta de lista de repositórios via API do GitHub.
+O motor principal, o ambiente integrado em Docker Compose (`Postgres + Backend + Frontend`), a segurança de segredos e os testes integrados já estão operacionais. Como polimento final e evolução futura (Pós-MVP), estão mapeados:
+- **Curto prazo (fechamento):** importação direta de lista de repositórios via API do GitHub.
 - **Evolução Pós-MVP:** provisionamento em nuvem com **Terraform**, cofre dedicado com **HashiCorp Vault**, orquestração com **Kubernetes**, observabilidade com **Prometheus + Alertmanager + Grafana Loki** e encaminhamento de eventos para **SIEM**.
