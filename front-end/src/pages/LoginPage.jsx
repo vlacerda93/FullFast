@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Server, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -14,11 +14,12 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
-      await loginWithGithub();
-      navigate('/');
+      const result = await loginWithGithub();
+      if (!result?.redirected) {
+        navigate('/');
+      }
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Credenciais inválidas.');
-    } finally {
       setLoading(false);
     }
   };
