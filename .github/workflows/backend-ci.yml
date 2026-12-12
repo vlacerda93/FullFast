@@ -53,6 +53,8 @@ jobs:
         env:
           JWT_SECRET: "Y2ktand0LXNlY3JldC1mb3ItdGVzdGluZy0yMDI2ISE="
           MASTER_ENCRYPTION_KEY: "Y2ktbWFzdGVyLWtleS1mb3ItdGVzdGluZy0yMDI2IQ=="
+          GITHUB_CLIENT_ID: "dummy-github-client-id"
+          GITHUB_CLIENT_SECRET: "dummy-github-client-secret"
         run: ./mvnw -B -ntp clean verify
 
       - name: Upload test reports
