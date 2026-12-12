@@ -1,8 +1,8 @@
 package com.api.service;
 
 
-import com.api.dto.reponse.GitHubRepoResponse;
-import com.api.dto.reponse.ImportedRepoResponse;
+import com.api.dto.response.GitHubRepoResponse;
+import com.api.dto.response.ImportedRepoResponse;
 import com.api.dto.request.ImportGitHubRepoRequest;
 import com.api.entity.Application;
 import com.api.entity.User;

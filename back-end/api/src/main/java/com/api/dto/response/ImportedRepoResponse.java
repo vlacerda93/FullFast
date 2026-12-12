@@ -1,4 +1,4 @@
-package com.api.dto.reponse;
+package com.api.dto.response;
 
 import java.time.Instant;
 

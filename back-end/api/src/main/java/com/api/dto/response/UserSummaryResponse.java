@@ -1,4 +1,4 @@
-package com.api.dto.reponse;
+package com.api.dto.response;
 
 public record UserSummaryResponse(
         Long id,

@@ -1,7 +1,7 @@
 package com.api.controller;
 
-import com.api.dto.reponse.GitHubRepoResponse;
-import com.api.dto.reponse.ImportedRepoResponse;
+import com.api.dto.response.GitHubRepoResponse;
+import com.api.dto.response.ImportedRepoResponse;
 import com.api.dto.request.ImportGitHubRepoRequest;
 import com.api.service.GitHubRepositoryService;
 import jakarta.validation.Valid;

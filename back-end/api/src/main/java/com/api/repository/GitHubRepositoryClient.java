@@ -1,6 +1,6 @@
 package com.api.repository;
 
-import com.api.dto.reponse.GitHubRepoResponse;
+import com.api.dto.response.GitHubRepoResponse;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;

@@ -1,8 +1,8 @@
 package com.api.controller;
 
 
-import com.api.dto.reponse.AuthResponse;
-import com.api.dto.reponse.UserSummaryResponse;
+import com.api.dto.response.AuthResponse;
+import com.api.dto.response.UserSummaryResponse;
 import com.api.dto.request.GitHubLoginRequest;
 import com.api.service.AuthService;
 import jakarta.validation.Valid;

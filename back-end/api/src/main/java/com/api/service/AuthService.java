@@ -1,9 +1,9 @@
 package com.api.service;
 
 import com.api.dto.EncryptedPayload;
-import com.api.dto.reponse.AuthResponse;
-import com.api.dto.reponse.GitHubUserResponse;
-import com.api.dto.reponse.UserSummaryResponse;
+import com.api.dto.response.AuthResponse;
+import com.api.dto.response.GitHubUserResponse;
+import com.api.dto.response.UserSummaryResponse;
 import com.api.entity.User;
 import com.api.github.GitHubAuthClient;
 import com.api.repository.UserRepository;

@@ -1,6 +1,6 @@
 package com.api.github;
 
-import com.api.dto.reponse.GitHubUserResponse;
+import com.api.dto.response.GitHubUserResponse;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
