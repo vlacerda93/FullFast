@@ -1,10 +1,6 @@
-
 package com.api.entity;
 
-import java.time.Instant;
-
 import com.api.entity.enums.ApplicationStatus;
-
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -18,6 +14,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+
+import java.time.Instant;
 
 @Entity
 @Table(name = "applications")
@@ -65,27 +63,41 @@ public class Application {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    // Constructor required by JPA
     public Application() {
     }
 
-    // Lifecycle callbacks
     @PrePersist
     protected void onCreate() {
         Instant now = Instant.now();
-        createdAt = now;
-        updatedAt = now;
+        if (this.createdAt == null) {
+            this.createdAt = now;
+        }
+        this.updatedAt = now;
+        if (this.branch == null || this.branch.isBlank()) {
+            this.branch = "main";
+        }
+        if (this.status == null) {
+            this.status = ApplicationStatus.CREATED;
+        }
     }
 
     @PreUpdate
     protected void onUpdate() {
-        updatedAt = Instant.now();
+        this.updatedAt = Instant.now();
+        if (this.branch == null || this.branch.isBlank()) {
+            this.branch = "main";
+        }
+        if (this.status == null) {
+            this.status = ApplicationStatus.CREATED;
+        }
     }
-
-    // Getters and Setters
 
     public Long getId() {
         return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
     }
 
     public User getOwner() {
