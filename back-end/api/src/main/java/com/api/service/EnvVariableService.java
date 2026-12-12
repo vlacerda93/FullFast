@@ -1,8 +1,8 @@
 package com.api.service;
 
 import com.api.dto.EncryptedPayload;
-import com.api.dto.response.EnvVariableResponse;
 import com.api.dto.request.UpsertEnvVariableRequest;
+import com.api.dto.response.EnvVariableResponse;
 import com.api.entity.Application;
 import com.api.entity.EnvVariable;
 import com.api.repository.ApplicationRepository;
@@ -64,6 +64,44 @@ public class EnvVariableService {
                     return created;
                 });
 
+        EncryptedPayload encrypted = cryptoService.encrypt(rawValue);
+        variable.setEncryptedValue(encrypted.cipherText());
+        variable.setIv(encrypted.iv());
+        variable.setAuthTag(encrypted.authTag());
+
+        EnvVariable saved = envVariableRepository.save(variable);
+        return toMaskedResponse(saved);
+    }
+
+    @Transactional
+    public EnvVariableResponse updateVariable(
+            Long userId,
+            Long applicationId,
+            Long envId,
+            UpsertEnvVariableRequest request
+    ) {
+        Application application = findOwnedApplicationOrThrow(userId, applicationId);
+
+        EnvVariable variable = envVariableRepository.findById(envId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Environment variable not found"));
+
+        if (variable.getApplication() == null || !variable.getApplication().getId().equals(applicationId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Environment variable does not belong to this application");
+        }
+
+        String normalizedKey = normalizeAndValidateKey(request.key());
+        String rawValue = request.value();
+        if (rawValue == null || rawValue.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Environment variable value is required");
+        }
+
+        envVariableRepository.findByApplicationAndVarKey(application, normalizedKey)
+                .filter(existing -> !existing.getId().equals(variable.getId()))
+                .ifPresent(existing -> {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Environment variable key already exists in this application");
+                });
+
+        variable.setVarKey(normalizedKey);
         EncryptedPayload encrypted = cryptoService.encrypt(rawValue);
         variable.setEncryptedValue(encrypted.cipherText());
         variable.setIv(encrypted.iv());
