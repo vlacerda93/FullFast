@@ -1,0 +1,257 @@
+name: FullFast - Security Gates
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - feat/security-gates
+  pull_request:
+    branches:
+      - main
+      - develop
+  schedule:
+    # Varredura semanal de vulnerabilidades (toda segunda-feira às 06:00 UTC)
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo-policy-gate:
+    name: Policy & Hardening Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Run static security policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATUS=0
+
+          echo "## Security Policy & Hardening Gate" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Verificação | Resultado |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :--- |" >> "$GITHUB_STEP_SUMMARY"
+
+          # 1. Bloquear arquivos .env reais e chaves privadas versionadas
+          FORBIDDEN=$(git ls-files | grep -iE '(^|/)\.env$|(^|/)\.env\.local$|id_ed25519$|id_rsa$|\.pem$|\.key$|\.p12$|\.jks$' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "| Arquivos sensíveis / chaves privadas fora do Git | ❌ FALHOU |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Arquivos sensíveis versionados detectados: $FORBIDDEN"
+            STATUS=1
+          else
+            echo "| Arquivos sensíveis / chaves privadas fora do Git | ✅ OK |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # 2. Garantir usuário não-root no Dockerfile da API
+          if grep -Eq '^\s*USER\s+fullfast\b' back-end/api/Dockerfile; then
+            echo "| API Dockerfile executa como usuário non-root (\`fullfast\`) | ✅ OK |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "| API Dockerfile executa como usuário non-root (\`fullfast\`) | ❌ FALHOU |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::back-end/api/Dockerfile deve definir USER fullfast"
+            STATUS=1
+          fi
+
+          # 3. Garantir HEALTHCHECK no Dockerfile da API
+          if grep -Eq '^\s*HEALTHCHECK\b' back-end/api/Dockerfile; then
+            echo "| API Dockerfile possui \`HEALTHCHECK\` configurado | ✅ OK |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "| API Dockerfile possui \`HEALTHCHECK\` configurado | ❌ FALHOU |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::back-end/api/Dockerfile deve definir HEALTHCHECK"
+            STATUS=1
+          fi
+
+          # 4. Garantir ausência de credenciais reais nos .env.example
+          EXPOSED=$(grep -rnE '^(GITHUB_CLIENT_SECRET|JWT_SECRET|MASTER_ENCRYPTION_KEY)=.+' back-end/api/.env.example front-end/.env.example 2>/dev/null || true)
+          if [ -n "$EXPOSED" ]; then
+            echo "| Templates \`.env.example\` sem valores sensíveis preenchidos | ❌ FALHOU |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Valor sensível encontrado em .env.example: $EXPOSED"
+            STATUS=1
+          else
+            echo "| Templates \`.env.example\` sem valores sensíveis preenchidos | ✅ OK |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          exit $STATUS
+
+  secret-scan:
+    name: Secret Scanning (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Run Gitleaks on repository files
+        id: gitleaks
+        shell: bash
+        run: |
+          set +e
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo:ro" \
+            -v "${{ runner.temp }}:/out" \
+            ghcr.io/gitleaks/gitleaks:v8.24.2 \
+            dir /repo \
+            --redact \
+            --report-format json \
+            --report-path /out/gitleaks-report.json \
+            --exit-code 1
+          EXIT_CODE=$?
+          set -e
+
+          FINDINGS=$(jq 'length' "${{ runner.temp }}/gitleaks-report.json" 2>/dev/null || echo "0")
+
+          echo "## Secret Scanning (Gitleaks)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EXIT_CODE" -eq 0 ]; then
+            echo "✅ **Nenhum segredo ou credencial vazada encontrada na árvore atual (0 achados).**" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "❌ **$FINDINGS possível(is) segredo(s) detectado(s).** Verifique o artefato \`gitleaks-report\`." >> "$GITHUB_STEP_SUMMARY"
+            jq -r '.[] | "- `\(.File):\(.StartLine)` — regra `\(.RuleID)`"' "${{ runner.temp }}/gitleaks-report.json" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
+          exit "$EXIT_CODE"
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-gitleaks-report
+          path: ${{ runner.temp }}/gitleaks-report.json
+          retention-days: 14
+
+  dependency-vuln-scan:
+    name: Dependency & CVE Scan (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Run Trivy filesystem vulnerability scan (JSON)
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          format: 'json'
+          output: 'trivy-vuln-report.json'
+          exit-code: '0'
+
+      - name: Run Trivy filesystem vulnerability scan (Table)
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          format: 'table'
+          exit-code: '0'
+
+      - name: Publish vulnerability summary & gate on CRITICAL
+        shell: bash
+        run: |
+          set -euo pipefail
+          CRITICAL=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' trivy-vuln-report.json)
+          HIGH=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' trivy-vuln-report.json)
+
+          echo "## Dependency & CVE Scan (Trivy — fixed CVEs only)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Severidade | Quantidade | Política |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :---: | :--- |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **CRITICAL** | \`$CRITICAL\` | Bloqueante |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **HIGH** | \`$HIGH\` | Alerta / Monitoramento |" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$CRITICAL" -gt 0 ] || [ "$HIGH" -gt 0 ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "### CVEs detectadas" >> "$GITHUB_STEP_SUMMARY"
+            jq -r '.Results[]? | select(.Vulnerabilities != null) | .Target as $t | .Vulnerabilities[] | "- **[\(.Severity)]** `\(.VulnerabilityID)` em `\(.PkgName)@\(.InstalledVersion)` → corrigido em `\(.FixedVersion // "n/a")` (\($t))"' trivy-vuln-report.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$CRITICAL" -gt 0 ]; then
+            echo "::error::Encontrada(s) $CRITICAL vulnerabilidade(s) CRITICAL com correção disponível."
+            exit 1
+          fi
+
+      - name: Upload Trivy vulnerability report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-trivy-vuln-report
+          path: trivy-vuln-report.json
+          retention-days: 14
+
+  iac-container-audit:
+    name: Container & IaC Audit (Trivy Config + Hadolint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Run Trivy IaC misconfiguration audit
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: 'config'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH,MEDIUM'
+          format: 'json'
+          output: 'trivy-iac-report.json'
+          exit-code: '0'
+
+      - name: Run Hadolint on Dockerfiles
+        shell: bash
+        run: |
+          set +e
+          echo "" > hadolint-report.txt
+          for df in back-end/api/Dockerfile front-end/Dockerfile infra/execution-server/Dockerfile; do
+            echo "=== $df ===" >> hadolint-report.txt
+            docker run --rm -i hadolint/hadolint:v2.12.0 < "$df" >> hadolint-report.txt 2>&1
+          done
+          cat hadolint-report.txt
+
+      - name: Publish Container & IaC audit summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          CRITICAL=$(jq '[.Results[]?.Misconfigurations[]? | select(.Severity == "CRITICAL")] | length' trivy-iac-report.json)
+          HIGH=$(jq '[.Results[]?.Misconfigurations[]? | select(.Severity == "HIGH")] | length' trivy-iac-report.json)
+          MEDIUM=$(jq '[.Results[]?.Misconfigurations[]? | select(.Severity == "MEDIUM")] | length' trivy-iac-report.json)
+
+          echo "## Container & IaC Audit (Dockerfiles & Compose)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Severidade | Achados | Status |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| :--- | :---: | :--- |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **CRITICAL** | \`$CRITICAL\` | Auditoria |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **HIGH** | \`$HIGH\` | Auditoria |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| **MEDIUM** | \`$MEDIUM\` | Informativo |" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Principais apontamentos (Trivy Config)" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.Results[]? | select(.Misconfigurations != null) | .Target as $t | .Misconfigurations[] | "- **[\(.Severity)]** `\(.ID)` em `\($t)`: \(.Title)"' trivy-iac-report.json | head -n 25 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Container & IaC reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-iac-audit-reports
+          path: |
+            trivy-iac-report.json
+            hadolint-report.txt
+          retention-days: 14
