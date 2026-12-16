@@ -1,0 +1,14 @@
+title = "FullFast Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Falso positivo em templates .env*.example onde JWT_SECRET esta vazio e a regex cruza quebra de linha para JWT_EXPIRATION_MS"
+paths = [
+  '''back-end/api/\.env(\.prod)?\.example$''',
+]
+regexTarget = "match"
+regexes = [
+  '''JWT_SECRET=\r?\nJWT_EXPIRATION_MS''',
+]
