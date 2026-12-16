@@ -1,0 +1,74 @@
+name: FullFast - Trello Sync
+
+on:
+  pull_request:
+    types: [opened, closed]
+    branches:
+      - main
+      - develop
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  sync-trello-card:
+    name: Sync PR Status with Trello Card
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Extract Trello card link and post status update
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_ACTION: ${{ github.event.action }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          TRELLO_API_KEY: ${{ secrets.TRELLO_API_KEY }}
+          TRELLO_TOKEN: ${{ secrets.TRELLO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CARD_ID=$(printf '%s' "$PR_BODY" | grep -oE 'https://trello\.com/c/[A-Za-z0-9]+' | head -n 1 | awk -F'/' '{print $NF}' || true)
+
+          echo "## Trello Sprint Sync" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -z "$CARD_ID" ]; then
+            echo "ℹ️ Nenhum link de card Trello (\`https://trello.com/c/...\`) encontrado na descrição do PR #${PR_NUMBER}. Sincronização ignorada." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ -z "$TRELLO_API_KEY" ] || [ -z "$TRELLO_TOKEN" ]; then
+            echo "ℹ️ Card detectado (\`${CARD_ID}\`), mas os secrets \`TRELLO_API_KEY\` / \`TRELLO_TOKEN\` ainda não estão configurados no repositório. Sincronização em modo standby." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ "$PR_ACTION" = "opened" ]; then
+            EVENT_LABEL="PR #${PR_NUMBER} aberto para \`${PR_BASE}\`"
+          elif [ "$PR_MERGED" = "true" ]; then
+            EVENT_LABEL="PR #${PR_NUMBER} MERGEADO em \`${PR_BASE}\`"
+          else
+            EVENT_LABEL="PR #${PR_NUMBER} fechado sem merge"
+          fi
+
+          COMMENT="[FullFast CI/QA] ${EVENT_LABEL} por @${PR_AUTHOR}: ${PR_TITLE} — ${PR_URL}"
+
+          HTTP_CODE=$(curl -sS -o /tmp/trello-resp.json -w '%{http_code}' -X POST \
+            "https://api.trello.com/1/cards/${CARD_ID}/actions/comments" \
+            --data-urlencode "key=${TRELLO_API_KEY}" \
+            --data-urlencode "token=${TRELLO_TOKEN}" \
+            --data-urlencode "text=${COMMENT}")
+
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "✅ Comentário registrado no card Trello \`${CARD_ID}\` (${EVENT_LABEL})." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "⚠️ Falha ao comentar no card Trello \`${CARD_ID}\` (HTTP ${HTTP_CODE}). Verifique permissões do token." >> "$GITHUB_STEP_SUMMARY"
+            cat /tmp/trello-resp.json
+            exit 1
+          fi

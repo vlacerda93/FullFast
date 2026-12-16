@@ -5,7 +5,7 @@ on:
     branches:
       - main
       - develop
-      - feat/security-gates
+      - 'feat/**'
   pull_request:
     branches:
       - main
