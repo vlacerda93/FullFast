@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -23,6 +23,16 @@ import ConfirmModal from '../components/ConfirmModal';
 import { DetailsSkeleton } from '../components/LoadingSkeleton';
 import { useToast } from '../contexts/useToast';
 import { applicationService } from '../services/api';
+import { notifyDeployEvent } from '../utils/deployNotifications';
+
+function getErrorMessage(err, fallback) {
+  const status = err?.response?.status;
+  const serverMsg = err?.response?.data?.message || err?.response?.data?.error;
+  if (status === 409) {
+    return serverMsg || 'Já existe um deploy em andamento para este projeto.';
+  }
+  return serverMsg || err?.message || fallback;
+}
 
 const IN_PROGRESS = ['Em fila', 'Buildando', 'Publicando'];
 
@@ -87,6 +97,37 @@ export default function ProjectDetailsPage() {
   }, [id]);
 
   const appStatus = app?.status;
+  const prevStatusRef = useRef(null);
+
+  useEffect(() => {
+    if (!appStatus) return;
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = appStatus;
+
+    if (!prev || !IN_PROGRESS.includes(prev)) return;
+
+    if (appStatus === 'Online') {
+      const msg = `Aplicação disponível em http://localhost:${app.externalPort}`;
+      toast.success(`Deploy de "${app.name}" concluído!`);
+      notifyDeployEvent({
+        projectId: app.id,
+        projectName: app.name,
+        type: 'success',
+        title: `Deploy concluído: ${app.name}`,
+        message: msg,
+      });
+    } else if (appStatus === 'Erro') {
+      const msg = 'Verifique a aba de histórico ou logs do container para detalhes.';
+      toast.error(`Falha no deploy de "${app.name}".`);
+      notifyDeployEvent({
+        projectId: app.id,
+        projectName: app.name,
+        type: 'error',
+        title: `Falha no deploy: ${app.name}`,
+        message: msg,
+      });
+    }
+  }, [appStatus, app?.id, app?.name, app?.externalPort, toast]);
 
   useEffect(() => {
     if (!appStatus || !IN_PROGRESS.includes(appStatus)) return;
@@ -115,35 +156,51 @@ export default function ProjectDetailsPage() {
   }, [activeTab, id, logLines]);
 
   const handleDeploy = async () => {
-    await applicationService.triggerDeploy(id);
-    await loadApp();
-    setActiveTab('overview');
-    toast.success('Deploy iniciado com sucesso!');
+    try {
+      await applicationService.triggerDeploy(id);
+      await loadApp();
+      setActiveTab('overview');
+      toast.success('Deploy iniciado com sucesso!');
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Não foi possível iniciar o deploy.'));
+    }
   };
 
   const handleAddEnv = async (e) => {
     e.preventDefault();
     if (!newKey.trim() || !newVal.trim()) return;
-    await applicationService.addEnv(id, newKey.trim(), newVal.trim());
-    setNewKey('');
-    setNewVal('');
-    await loadApp();
-    toast.success('Variável adicionada. Faça um novo deploy para aplicar.');
+    try {
+      await applicationService.addEnv(id, newKey.trim(), newVal.trim());
+      setNewKey('');
+      setNewVal('');
+      await loadApp();
+      toast.success('Variável adicionada. Faça um novo deploy para aplicar.');
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Erro ao adicionar variável de ambiente.'));
+    }
   };
 
   const handleSaveEnvEdit = async (envId) => {
     if (!editingEnvVal.trim()) return;
-    await applicationService.updateEnv(id, envId, editingEnvVal.trim());
-    setEditingEnvId(null);
-    setEditingEnvVal('');
-    await loadApp();
-    toast.success('Variável atualizada.');
+    try {
+      await applicationService.updateEnv(id, envId, editingEnvVal.trim());
+      setEditingEnvId(null);
+      setEditingEnvVal('');
+      await loadApp();
+      toast.success('Variável atualizada.');
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Erro ao atualizar variável.'));
+    }
   };
 
   const handleDeleteEnv = async (envId) => {
-    await applicationService.removeEnv(id, envId);
-    await loadApp();
-    toast.info('Variável removida.');
+    try {
+      await applicationService.removeEnv(id, envId);
+      await loadApp();
+      toast.info('Variável removida.');
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Erro ao remover variável.'));
+    }
   };
 
   const handleRollback = (deploy) => {
@@ -153,11 +210,16 @@ export default function ProjectDetailsPage() {
       message: `Deseja restaurar o container para a imagem ${deploy.imageTag}?`,
       variant: 'default',
       onConfirm: async () => {
-        await applicationService.rollback(id, deploy.id);
-        await loadApp();
-        setActiveTab('overview');
-        setModal((m) => ({ ...m, open: false }));
-        toast.success(`Rollback para ${deploy.imageTag} iniciado!`);
+        try {
+          await applicationService.rollback(id, deploy.id);
+          await loadApp();
+          setActiveTab('overview');
+          setModal((m) => ({ ...m, open: false }));
+          toast.success(`Rollback para ${deploy.imageTag} iniciado!`);
+        } catch (err) {
+          setModal((m) => ({ ...m, open: false }));
+          toast.error(getErrorMessage(err, 'Não foi possível iniciar o rollback.'));
+        }
       },
     });
   };
@@ -171,12 +233,16 @@ export default function ProjectDetailsPage() {
 
   const handleUpdateConfig = async (e) => {
     e.preventDefault();
-    await applicationService.update(id, {
-      branch: editBranch.trim(),
-      internalPort: Number(editPort),
-    });
-    await loadApp();
-    toast.success('Configurações atualizadas com sucesso.');
+    try {
+      await applicationService.update(id, {
+        branch: editBranch.trim(),
+        internalPort: Number(editPort),
+      });
+      await loadApp();
+      toast.success('Configurações atualizadas com sucesso.');
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Erro ao salvar configurações.'));
+    }
   };
 
   const handleDeleteProject = () => {
@@ -186,10 +252,15 @@ export default function ProjectDetailsPage() {
       message: `Tem certeza que deseja excluir "${app.name}"? O container e o arquivo .env na VPS serão removidos.`,
       variant: 'danger',
       onConfirm: async () => {
-        await applicationService.remove(id);
-        setModal((m) => ({ ...m, open: false }));
-        toast.success('Projeto excluído com sucesso.');
-        navigate('/');
+        try {
+          await applicationService.remove(id);
+          setModal((m) => ({ ...m, open: false }));
+          toast.success('Projeto excluído com sucesso.');
+          navigate('/');
+        } catch (err) {
+          setModal((m) => ({ ...m, open: false }));
+          toast.error(getErrorMessage(err, 'Não foi possível excluir o projeto.'));
+        }
       },
     });
   };
