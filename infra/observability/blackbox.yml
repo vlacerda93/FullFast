@@ -7,3 +7,5 @@ modules:
       valid_status_codes: [200]
       method: GET
       follow_redirects: true
+      headers:
+        Host: localhost
