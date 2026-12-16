@@ -5,6 +5,7 @@ useDefault = true
 
 [[allowlists]]
 description = "Falso positivo em templates .env*.example onde JWT_SECRET esta vazio e a regex cruza quebra de linha para JWT_EXPIRATION_MS"
+condition = "AND"
 paths = [
   '''back-end/api/\.env(\.prod)?\.example$''',
 ]

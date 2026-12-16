@@ -100,11 +100,12 @@ jobs:
         run: |
           set +e
           docker run --rm \
+            -w /repo \
             -v "${{ github.workspace }}:/repo:ro" \
             -v "${{ runner.temp }}:/out" \
             ghcr.io/gitleaks/gitleaks:v8.24.2 \
-            dir /repo \
-            --config /repo/.gitleaks.toml \
+            dir . \
+            --config .gitleaks.toml \
             --redact \
             --report-format json \
             --report-path /out/gitleaks-report.json \
